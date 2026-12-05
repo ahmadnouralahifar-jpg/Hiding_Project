@@ -5,27 +5,53 @@ from coordinate_cipher import decrypt
 
 BASE_DIR = Path(__file__).resolve().parent
 
-image = Image.open(BASE_DIR / "original.jpg")
-image = image.convert("RGB")
+# خواندن تصویر مشترک
+image = Image.open(BASE_DIR / "original.jpg").convert("RGB")
 
-# دریافت مختصات تبدیل‌شده
 input_file = BASE_DIR / "transmitted.txt"
 
-with open(input_file, "r") as file:
+received_records = []
 
-    x = int(file.readline())
-    y = int(file.readline())
+# خواندن اطلاعات
+with open(input_file, "r", encoding="utf-8") as file:
 
-encrypted_coordinate = (x, y)
+    for line in file:
 
-print("مختصات دریافت‌شده:", encrypted_coordinate)
+        unicode_number, x, y = map(
+            int,
+            line.strip().split(",")
+        )
 
-# بازیابی مختصات اصلی
-original_coordinate = decrypt(encrypted_coordinate)
+        received_records.append(
+            (unicode_number, (x, y))
+        )
 
-print("مختصات بازیابی‌شده:", original_coordinate)
 
-# استخراج رنگ از تصویر مشترک
-pixel_color = image.getpixel(original_coordinate)
+print("تعداد نویسه‌های دریافت‌شده:", len(received_records))
 
-print("رنگ پیکسل:", pixel_color)
+decoded_letters = []
+
+# رمزگشایی و بازسازی متن
+for unicode_number, encrypted_coordinate in received_records:
+
+    original_coordinate = decrypt(encrypted_coordinate)
+
+    pixel_color = image.getpixel(original_coordinate)
+
+    character = chr(unicode_number)
+
+    decoded_letters.append(character)
+
+    print(
+        f"Unicode: {unicode_number} | "
+        f"مختصات بازیابی‌شده: {original_coordinate} | "
+        f"نویسه: {character!r}"
+    )
+
+
+decoded_message = "".join(decoded_letters)
+
+print("\nپیام نهایی:")
+print(decoded_message)
+
+print("\nتعداد نویسه‌های بازسازی‌شده:", len(decoded_message))
