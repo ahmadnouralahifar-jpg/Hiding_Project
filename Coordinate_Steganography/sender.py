@@ -2,156 +2,154 @@
 from pathlib import Path
 from PIL import Image
 from coordinate_cipher import encrypt
+import math
 
 BASE_DIR = Path(__file__).resolve().parent
+
+# خواندن تصویر اصلی
 image = Image.open(BASE_DIR / "original.jpg").convert("RGB")
+width, height = image.size
 
+if (width, height) != (1024, 1024):
+    raise ValueError("این نسخه برای تصویر 1024 در 1024 تنظیم شده است.")
 
+# دریافت پیام
+message = input("پیام خود را وارد کنید: ")
+
+if len(message) > 65535:
+    raise ValueError("پیام بیش از ظرفیت مجاز است.")
+
+# محاسبه Checksum
+checksum = sum(ord(char) for char in message) % 65536
+
+# تبدیل Unicode به رنگ
 def unicode_to_rgb(number):
-    red = number // 65536
-    green = (number // 256) % 256
-    blue = number % 256
-    return (red, green, blue)
+    return (
+        number // 65536,
+        (number // 256) % 256,
+        number % 256
+    )
+
+# یافتن نزدیک‌ترین پیکسل
+# برای سرعت بیشتر، پیکسل‌های تصویر فقط یک بار خوانده می‌شوند.
+image_pixels = list(image.getdata())
+coordinate_cache = {}
+
+def find_nearest_pixel(target_color):
+
+    if target_color in coordinate_cache:
+        return coordinate_cache[target_color]
+
+    best_distance = float("inf")
+    best_index = 0
+
+    for index, color in enumerate(image_pixels):
+
+        distance = (
+            (color[0] - target_color[0]) ** 2
+            + (color[1] - target_color[1]) ** 2
+            + (color[2] - target_color[2]) ** 2
+        )
+
+        if distance < best_distance:
+            best_distance = distance
+            best_index = index
+
+    coordinate = (
+        best_index % width,
+        best_index // width
+    )
+
+    coordinate_cache[target_color] = coordinate
+    return coordinate
 
 
-def color_distance(color1, color2):
-    return sum(
-        (color1[i] - color2[i]) ** 2
-        for i in range(3)
-    ) ** 0.5
+# ساخت داده‌های باینری
+bits = ""
 
+# بخش اول: طول پیام و Checksum
+bits += format(len(message), "016b")
+bits += format(checksum, "016b")
 
-def find_nearest_pixel(image, target_color):
-    width, height = image.size
-    min_distance = float("inf")
-    nearest_coordinate = None
-
-    for y in range(height):
-        for x in range(width):
-            pixel = image.getpixel((x, y))
-            distance = color_distance(target_color, pixel)
-
-            if distance < min_distance:
-                min_distance = distance
-                nearest_coordinate = (x, y)
-
-    return nearest_coordinate
-
-
-# جمله آزمایشی
-message = "من ، فردا به دانشگاه نمی آیم."
-
-records = []
-
-for character in message:
+# بخش دوم: رکوردهای نویسه‌ها
+for order, character in enumerate(message, start=1):
 
     unicode_number = ord(character)
 
     target_color = unicode_to_rgb(unicode_number)
 
-    coordinate = find_nearest_pixel(image, target_color)
+    original_coordinate = find_nearest_pixel(target_color)
 
-    encrypted_coordinate = encrypt(coordinate)
+    encrypted_coordinate = encrypt(original_coordinate)
 
-    records.append((unicode_number, encrypted_coordinate))
+    x, y = encrypted_coordinate
 
-    print(
-        f"نویسه: {character!r} | "
-        f"Unicode: {unicode_number} | "
-        f"مختصات: {encrypted_coordinate}"
+    record = (order, unicode_number, x, y)
+
+    print("\nنویسه:", character)
+    print("رکورد:", record)
+    print("مختصات اصلی:", original_coordinate)
+    print("مختصات تبدیل‌شده:", encrypted_coordinate)
+
+    record_bits = (
+        format(order, "016b")
+        + format(unicode_number, "021b")
+        + format(x, "010b")
+        + format(y, "010b")
     )
 
-
-output_file = BASE_DIR / "transmitted.txt"
-
-with open(output_file, "w", encoding="utf-8") as file:
-
-    for unicode_number, (x, y) in records:
-        file.write(f"{unicode_number},{x},{y}\n")
+    bits += record_bits
 
 
-print("\nارسال جمله آماده شد.")
-print("تعداد نویسه‌ها:", len(records))
+print("\nتعداد نویسه‌ها:", len(message))
+print("Checksum:", checksum)
+print("تعداد کل بیت‌ها:", len(bits))
 
 
-# ---------------------------------
-# آزمایش پنهان‌سازی با مختصات تبدیل‌شده
-# ---------------------------------
+# انتخاب پیکسل‌های حامل
+available_positions = []
 
-# حرف آزمایشی
-character = "ب"
+for y in range(height):
+    for x in range(width):
 
-# تبدیل حرف به عدد یونیکد
-unicode_number = ord(character)
+        red = image.getpixel((x, y))[0]
 
-# تبدیل یونیکد به رنگ RGB
-target_color = unicode_to_rgb(unicode_number)
+        if red <= 195:
+            available_positions.append((x, y))
 
-# پیدا کردن نزدیک‌ترین پیکسل در تصویر اصلی
-original_coordinate = find_nearest_pixel(image, target_color)
+            if len(available_positions) == len(bits):
+                break
 
-# تبدیل مختصات با تابع مشترک
-encrypted_coordinate = encrypt(original_coordinate)
+    if len(available_positions) == len(bits):
+        break
 
-print("حرف:", character)
-print("مختصات اصلی:", original_coordinate)
-print("مختصات تبدیل‌شده:", encrypted_coordinate)
+if len(available_positions) < len(bits):
+    raise ValueError("ظرفیت تصویر برای این پیام کافی نیست.")
 
-# ساخت یک کپی از تصویر اصلی
+
+# جاسازی بیت‌ها در تصویر
 encoded_image = image.copy()
+pixels = encoded_image.load()
 
-# تغییر رنگ پیکسل در مختصات تبدیل‌شده
-x, y = encrypted_coordinate
+for index, bit in enumerate(bits):
 
-old_color = encoded_image.getpixel((x, y))
+    x, y = available_positions[index]
 
-# تغییر کوچک رنگ پیکسل
-new_color = (
-    (old_color[0] + 1) % 256,
-    old_color[1],
-    old_color[2]
-)
+    red, green, blue = pixels[x, y]
 
-encoded_image.putpixel((x, y), new_color)
+    if bit == "0":
+        new_red = red + 20
+    else:
+        new_red = red + 60
 
-print("\n--- بررسی پیکسل ---")
+    pixels[x, y] = (new_red, green, blue)
 
-print(
-    "رنگ اصلی:",
-    image.getpixel((x, y))
-)
 
-print(
-    "رنگ جدید:",
-    encoded_image.getpixel((x, y))
-)
-
-print(
-    "تغییر انجام شده:",
-    image.getpixel((x, y)) != encoded_image.getpixel((x, y))
-)
-
-# ذخیره تصویر جدید
-encoded_path = BASE_DIR / "encoded_image.png"
+# ذخیره تصویر رمزگذاری‌شده
+encoded_path = BASE_DIR / "encoded.png"
 encoded_image.save(encoded_path)
 
-# بررسی تغییر پیکسل
-
-original_color = image.getpixel(encrypted_coordinate)
-encoded_color = encoded_image.getpixel(encrypted_coordinate)
-
-print("\nبررسی پیکسل تغییرکرده:")
-print("رنگ قبل از تغییر:", original_color)
-print("رنگ بعد از تغییر:", encoded_color)
-
-print(
-    "آیا رنگ پیکسل تغییر کرده است؟",
-    original_color != encoded_color
-)
-
 # ساخت تصویر مقایسه‌ای
-width, height = image.size
-
 comparison = Image.new("RGB", (width * 2, height))
 comparison.paste(image, (0, 0))
 comparison.paste(encoded_image, (width, 0))
@@ -159,24 +157,7 @@ comparison.paste(encoded_image, (width, 0))
 comparison_path = BASE_DIR / "comparison.png"
 comparison.save(comparison_path)
 
-# نمایش تصاویر
+print("\nتصویر رمزگذاری‌شده ذخیره شد:", encoded_path)
+print("تصویر مقایسه‌ای ذخیره شد:", comparison_path)
+
 comparison.show()
-
-print("\nتصویر رمزگذاری‌شده ذخیره شد.")
-print("مسیر:", encoded_path)
-print("تصویر مقایسه‌ای:", comparison_path)
-
-# بررسی تغییر پیکسل
-
-original_color = image.getpixel(encrypted_coordinate)
-encoded_color = encoded_image.getpixel(encrypted_coordinate)
-
-print("\nبررسی پیکسل تغییرکرده:")
-print("رنگ قبل از تغییر:", original_color)
-print("رنگ بعد از تغییر:", encoded_color)
-
-# بررسی اختلاف تصاویر
-print(
-    "آیا رنگ پیکسل تغییر کرده است؟",
-    original_color != encoded_color
-)

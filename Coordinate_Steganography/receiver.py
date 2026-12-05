@@ -5,53 +5,145 @@ from coordinate_cipher import decrypt
 
 BASE_DIR = Path(__file__).resolve().parent
 
-# خواندن تصویر مشترک
-image = Image.open(BASE_DIR / "original.jpg").convert("RGB")
+# خواندن تصاویر
+original_image = Image.open(
+    BASE_DIR / "original.jpg"
+).convert("RGB")
 
-input_file = BASE_DIR / "transmitted.txt"
+encoded_image = Image.open(
+    BASE_DIR / "encoded.png"
+).convert("RGB")
 
-received_records = []
+if original_image.size != encoded_image.size:
+    raise ValueError("ابعاد دو تصویر یکسان نیستند.")
 
-# خواندن اطلاعات
-with open(input_file, "r", encoding="utf-8") as file:
+width, height = original_image.size
 
-    for line in file:
+if (width, height) != (1024, 1024):
+    raise ValueError("ابعاد تصویر با تنظیمات برنامه سازگار نیست.")
 
-        unicode_number, x, y = map(
-            int,
-            line.strip().split(",")
+
+# بازسازی موقعیت‌های حامل
+def find_positions(number_of_bits):
+
+    positions = []
+
+    for y in range(height):
+        for x in range(width):
+
+            red = original_image.getpixel((x, y))[0]
+
+            if red <= 195:
+                positions.append((x, y))
+
+                if len(positions) == number_of_bits:
+                    return positions
+
+    raise ValueError("ظرفیت تصویر برای استخراج اطلاعات کافی نیست.")
+
+
+# استخراج بیت‌ها
+def extract_bits(positions):
+
+    bits = []
+
+    for x, y in positions:
+
+        original_red = original_image.getpixel((x, y))[0]
+        encoded_red = encoded_image.getpixel((x, y))[0]
+
+        difference = encoded_red - original_red
+
+        if difference == 20:
+            bits.append("0")
+
+        elif difference == 60:
+            bits.append("1")
+
+        else:
+            raise ValueError(
+                f"تغییر رنگ نامعتبر در پیکسل {(x, y)}"
+            )
+
+    return "".join(bits)
+
+
+# استخراج سربرگ 32 بیتی
+header_positions = find_positions(32)
+header_bits = extract_bits(header_positions)
+
+message_length = int(header_bits[:16], 2)
+stored_checksum = int(header_bits[16:32], 2)
+
+print("تعداد نویسه‌های پیام:", message_length)
+print("Checksum ذخیره‌شده:", stored_checksum)
+
+
+# محاسبه تعداد کل بیت‌ها
+total_bits = 32 + message_length * 57
+
+if total_bits > width * height:
+    raise ValueError("طول پیام نامعتبر است.")
+
+# استخراج تمام اطلاعات
+all_positions = find_positions(total_bits)
+binary_data = extract_bits(all_positions)
+
+print("تعداد بیت‌های استخراج‌شده:", len(binary_data))
+
+
+# بازیابی رکوردها
+message = ""
+
+print("\nرکوردهای بازیابی‌شده:")
+
+for i in range(message_length):
+
+    start = 32 + i * 57
+    record_bits = binary_data[start:start + 57]
+
+    order = int(record_bits[0:16], 2)
+    unicode_number = int(record_bits[16:37], 2)
+    x = int(record_bits[37:47], 2)
+    y = int(record_bits[47:57], 2)
+
+    if order != i + 1:
+        raise ValueError(
+            f"شماره ترتیب رکورد {i + 1} نامعتبر است."
         )
 
-        received_records.append(
-            (unicode_number, (x, y))
-        )
+    if unicode_number > 0x10FFFF:
+        raise ValueError("مقدار Unicode نامعتبر است.")
 
+    if 0xD800 <= unicode_number <= 0xDFFF:
+        raise ValueError("مقدار Unicode در محدوده نامعتبر است.")
 
-print("تعداد نویسه‌های دریافت‌شده:", len(received_records))
-
-decoded_letters = []
-
-# رمزگشایی و بازسازی متن
-for unicode_number, encrypted_coordinate in received_records:
-
-    original_coordinate = decrypt(encrypted_coordinate)
-
-    pixel_color = image.getpixel(original_coordinate)
+    original_coordinate = decrypt((x, y))
 
     character = chr(unicode_number)
+    message += character
 
-    decoded_letters.append(character)
-
-    print(
-        f"Unicode: {unicode_number} | "
-        f"مختصات بازیابی‌شده: {original_coordinate} | "
-        f"نویسه: {character!r}"
-    )
+    print("\nنویسه:", character)
+    print("شماره ترتیب:", order)
+    print("Unicode:", unicode_number)
+    print("مختصات تبدیل‌شده:", (x, y))
+    print("مختصات اصلی:", original_coordinate)
 
 
-decoded_message = "".join(decoded_letters)
+# محاسبه مجدد Checksum
+calculated_checksum = sum(
+    ord(character) for character in message
+) % 65536
 
-print("\nپیام نهایی:")
-print(decoded_message)
+print("\nChecksum محاسبه‌شده:", calculated_checksum)
 
-print("\nتعداد نویسه‌های بازسازی‌شده:", len(decoded_message))
+print("\n-----------------------------")
+
+if calculated_checksum == stored_checksum:
+    print("وضعیت: Checksum مطابقت دارد.")
+    print("پیام بازیابی‌شده:", message)
+else:
+    print("هشدار: Checksum مطابقت ندارد.")
+    print("پیام استخراج‌شده:", message)
+
+print("-----------------------------")
