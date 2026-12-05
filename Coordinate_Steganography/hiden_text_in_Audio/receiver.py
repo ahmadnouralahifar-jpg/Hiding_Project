@@ -40,7 +40,11 @@ def extract_message(input_wav):
 
 if __name__ == "__main__":
 
-    audio_file = BASE_DIR / "output.wav"
+    audio_file = (
+    BASE_DIR
+    / "Hiding_text_in_Al_Fatiha_audio"
+    / "Al_Fatiha_with_hidden_message.wav"
+)
 
     message = extract_message(audio_file)
 
